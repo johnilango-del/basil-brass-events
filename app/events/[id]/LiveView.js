@@ -1,15 +1,20 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { DIETARY_LABEL, truncate } from '@/lib/format';
 
 const REFRESH_MS = 10_000;
 const BUBBLE_MS = 8_000;
-const CELL = 210; // space for one round table
-const TABLE_R = 44;
-const CHAIR_DIST = 70;
-const CHAIR_R = 11;
-const BENCH_GAP = 30;
+// Fixed sizes (in screen pixels) so the plan looks the same for 6 seats or 120.
+const CELL = 214; // square space for one table and its chairs (~200px across)
+const COLS = 3; // tables per row
+const TABLE_R = 46; // tabletop
+const CHAIR_DIST = 78; // centre of table → centre of chair
+const CHAIR_R = 19; // ~40px chairs
+const BENCH_COLS = 4;
+const BENCH_GAP = 48;
+const BUBBLE_MAX_W = 200;
 
 const COLORS = {
   seated: '#56a86b', // basil, glowing
@@ -90,7 +95,9 @@ function partyDiet(party) {
 /** Places parties onto round tables of 10, keeping each party together where possible. */
 function buildLayout(guests, capacity, seatingFinal) {
   const tableCount = Math.max(1, Math.ceil(capacity / 10));
-  const tables = Array.from({ length: tableCount }, () => Array(10).fill(null));
+  const tables = Array.from({ length: tableCount }, (_, ti) =>
+    Array(ti < tableCount - 1 ? 10 : Math.max(1, capacity - 10 * (tableCount - 1))).fill(null)
+  );
 
   const freeIn = (t) => t.filter((s) => s === null).length;
   const place = (members) => {
@@ -98,10 +105,10 @@ function buildLayout(guests, capacity, seatingFinal) {
     let table = tables.find((t) => freeIn(t) >= size);
     const slots = [];
     if (table) {
-      for (let i = 0; i < 10 && slots.length < size; i++) if (table[i] === null) slots.push([tables.indexOf(table), i]);
+      for (let i = 0; i < table.length && slots.length < size; i++) if (table[i] === null) slots.push([tables.indexOf(table), i]);
     } else {
       for (let ti = 0; ti < tables.length && slots.length < size; ti++)
-        for (let i = 0; i < 10 && slots.length < size; i++) if (tables[ti][i] === null) slots.push([ti, i]);
+        for (let i = 0; i < tables[ti].length && slots.length < size; i++) if (tables[ti][i] === null) slots.push([ti, i]);
     }
     if (slots.length < size) return false;
     members.forEach((m, k) => {
@@ -139,9 +146,8 @@ export default function LiveView({ id }) {
   const [offset, setOffset] = useState(0); // server clock minus browser clock
   const [now, setNow] = useState(() => Date.now());
   const [bubbles, setBubbles] = useState({}); // guestId → { text, until }
-  const [hover, setHover] = useState(null); // { guestId, memberIdx, x, y }
+  const [hover, setHover] = useState(null); // { guestId, memberName, isGuest, x, y } (x, y = mouse position on screen)
   const seenReplies = useRef(null);
-  const wrapRef = useRef(null);
 
   const load = useCallback(async () => {
     try {
@@ -163,7 +169,7 @@ export default function LiveView({ id }) {
         if (!g.latestReply) continue;
         const prev = seen.get(g.id);
         const isNew = first ? serverNow - new Date(g.latestReply.at).getTime() < 90_000 : prev !== g.latestReply.id;
-        if (isNew) fresh[g.id] = { text: truncate(g.latestReply.text, 46), until: Date.now() + BUBBLE_MS };
+        if (isNew) fresh[g.id] = { text: truncate(g.latestReply.text, 160), until: Date.now() + BUBBLE_MS };
         seen.set(g.id, g.latestReply.id);
       }
       seenReplies.current = seen;
@@ -216,34 +222,79 @@ export default function LiveView({ id }) {
     if (g.ds === 'seated') counts.seats += g.party.length;
   }
 
-  // Geometry
-  const cols = Math.min(layout.tables.length, 4);
+  // Geometry: fixed-size tables, 3 per row
+  const cols = Math.min(layout.tables.length, COLS);
   const rows = Math.ceil(layout.tables.length / cols);
   const width = cols * CELL;
-  const perBenchRow = Math.max(1, Math.floor((width - 40) / BENCH_GAP));
-  const benchRows = Math.max(1, Math.ceil(layout.bench.length / perBenchRow));
-  const benchTop = rows * CELL + 46; // set slightly apart, in the shadows
-  const height = benchTop + 50 + benchRows * BENCH_GAP + 20;
+  const height = rows * CELL;
+  const centre = (ti) => ({ cx: (ti % cols) * CELL + CELL / 2, cy: Math.floor(ti / cols) * CELL + CELL / 2 });
 
-  const chairPos = new Map(); // guestId → {x, y} of the guest's own chair
+  const benchCols = Math.min(BENCH_COLS, Math.max(1, layout.bench.length));
+  const benchRows = Math.max(1, Math.ceil(layout.bench.length / BENCH_COLS));
+  const benchWidth = Math.max(benchCols, BENCH_COLS) * BENCH_GAP + 8;
+  const benchHeight = benchRows * BENCH_GAP + 8 + 50; // room under the chairs for one reply bubble
+
+  const chairPos = new Map(); // guestId → where the guest's own chair is
   const chairs = [];
   layout.tables.forEach((table, ti) => {
-    const cx = (ti % cols) * CELL + CELL / 2;
-    const cy = Math.floor(ti / cols) * CELL + CELL / 2;
+    const { cx, cy } = centre(ti);
+    const step = 360 / table.length;
     table.forEach((slot, i) => {
-      const angle = (i * 36 - 90) * (Math.PI / 180);
+      const angle = (i * step - 90) * (Math.PI / 180);
       const x = cx + Math.cos(angle) * CHAIR_DIST;
       const y = cy + Math.sin(angle) * CHAIR_DIST;
       chairs.push({ key: `t${ti}-${i}`, x, y, slot });
-      if (slot?.isGuest) chairPos.set(slot.guest.id, { x, y });
+      if (slot?.isGuest) chairPos.set(slot.guest.id, { area: 'tables', table: ti, x, y, cx, cy });
     });
   });
   const benchChairs = layout.bench.map((slot, i) => {
-    const x = 20 + BENCH_GAP / 2 + (i % perBenchRow) * BENCH_GAP;
-    const y = benchTop + 50 + Math.floor(i / perBenchRow) * BENCH_GAP + BENCH_GAP / 2 - 6;
-    if (slot.isGuest) chairPos.set(slot.guest.id, { x, y });
+    const x = 4 + BENCH_GAP / 2 + (i % BENCH_COLS) * BENCH_GAP;
+    const y = 4 + BENCH_GAP / 2 + Math.floor(i / BENCH_COLS) * BENCH_GAP;
+    if (slot.isGuest) chairPos.set(slot.guest.id, { area: 'bench', row: Math.floor(i / BENCH_COLS), x, y });
     return { key: `b${i}`, x, y, slot };
   });
+
+  // Reply bubbles: the newest one per table (and one on the bench), kept inside its own table's space.
+  const newestPerArea = new Map();
+  for (const [guestId, b] of Object.entries(bubbles)) {
+    const pos = chairPos.get(guestId);
+    if (!pos) continue;
+    const areaKey = pos.area === 'bench' ? 'bench' : `t${pos.table}`;
+    const current = newestPerArea.get(areaKey);
+    if (!current || b.until > current.b.until) newestPerArea.set(areaKey, { guestId, b, pos });
+  }
+  function bubbleBox({ b, pos }, areaW, areaH) {
+    const w = Math.min(BUBBLE_MAX_W, Math.round(b.text.length * 6.1 + 34));
+    let minX = 6;
+    let maxX = areaW - 6;
+    if (pos.area === 'tables') {
+      minX = pos.cx - CELL / 2 + 6;
+      maxX = pos.cx + CELL / 2 - 6;
+    }
+    const left = Math.max(minX, Math.min(pos.x - w / 2, maxX - w));
+    // Point towards the middle of the table: chairs on top get the bubble below them, chairs below get it above.
+    const below = pos.area === 'tables' ? pos.y <= pos.cy : pos.row === 0;
+    const tail = Math.max(12, Math.min(pos.x - left, w - 12));
+    return {
+      style: {
+        left: `${(left / areaW) * 100}%`,
+        width: w,
+        top: below ? `${((pos.y + CHAIR_R + 9) / areaH) * 100}%` : undefined,
+        bottom: below ? undefined : `${((areaH - (pos.y - CHAIR_R - 9)) / areaH) * 100}%`,
+      },
+      below,
+      tail,
+    };
+  }
+  function renderBubble(entry, areaW, areaH) {
+    const { style, below, tail } = bubbleBox(entry, areaW, areaH);
+    return (
+      <div key={`bubble-${entry.guestId}`} className={`reply-bubble ${below ? 'below' : 'above'}`} style={style}>
+        <span className="reply-bubble-text">“{entry.b.text}”</span>
+        <i className="reply-bubble-tail" style={{ left: tail }} />
+      </div>
+    );
+  }
 
   function chairFill(slot) {
     if (!slot) return COLORS.empty;
@@ -254,15 +305,13 @@ export default function LiveView({ id }) {
   }
 
   function showHover(e, slot) {
-    if (!slot || !wrapRef.current) return;
-    const rect = wrapRef.current.getBoundingClientRect();
+    if (!slot) return;
     setHover({
       guestId: slot.guest.id,
       memberName: slot.member?.name,
       isGuest: slot.isGuest,
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      maxX: rect.width,
+      x: e.clientX,
+      y: e.clientY,
     });
   }
 
@@ -306,9 +355,9 @@ export default function LiveView({ id }) {
         {slot && (
           <text
             x={x}
-            y={y + 3}
+            y={y + (slot.isGuest ? 4 : 4.5)}
             textAnchor="middle"
-            fontSize={slot.isGuest ? 8 : 7.5}
+            fontSize={slot.isGuest ? 11 : 13}
             fontFamily="Inter, Arial, sans-serif"
             fontWeight={600}
             fill={dark ? COLORS.cream : slot.ds === 'declined' ? '#4a4136' : '#a89c88'}
@@ -324,7 +373,7 @@ export default function LiveView({ id }) {
   const hoverGuest = hover ? layout.all.find((g) => g.id === hover.guestId) : null;
 
   return (
-    <div className="page">
+    <div className="page live">
       <p className="eyebrow">Live seating · {event.code}</p>
       <div className="row" style={{ alignItems: 'flex-end' }}>
         <h1 style={{ marginBottom: 0 }}>{event.name}</h1>
@@ -385,14 +434,10 @@ export default function LiveView({ id }) {
           <span><i style={{ background: 'transparent', boxShadow: `0 0 0 2px ${COLORS.brass}, 0 0 10px rgba(224,180,90,0.7)` }} /> VIP</span>
           <span><i style={{ background: COLORS.empty, border: `1px solid ${COLORS.line}` }} /> Empty seat</span>
         </div>
-        {!event.seatingFinal && (
-          <p className="muted small" style={{ margin: '0 0 12px' }}>
-            Seats are held in reply order (VIPs first) and confirmed when RSVPs close.
-          </p>
-        )}
-
-        <div className="venue" ref={wrapRef} onMouseLeave={() => setHover(null)}>
-          <svg viewBox={`0 0 ${width} ${height}`} width="100%" role="img" aria-label="Seating plan">
+        <div className="venue-layout" onMouseLeave={() => setHover(null)}>
+        <div className="venue">
+          <div className="plan-wrap" style={{ width }}>
+          <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label="Seating plan">
             <defs>
               <radialGradient id="pool">
                 <stop offset="0%" stopColor="#e0b45a" stopOpacity="0.32" />
@@ -428,8 +473,8 @@ export default function LiveView({ id }) {
                 key={`pool${ti}`}
                 className="pool"
                 style={{ animationDelay: `${(ti % 5) * -1.3}s` }}
-                cx={(ti % cols) * CELL + CELL / 2}
-                cy={Math.floor(ti / cols) * CELL + CELL / 2}
+                cx={centre(ti).cx}
+                cy={centre(ti).cy}
                 r={CELL * 0.52}
                 fill="url(#pool)"
               />
@@ -437,18 +482,17 @@ export default function LiveView({ id }) {
 
             {/* Tables */}
             {layout.tables.map((_, ti) => {
-              const cx = (ti % cols) * CELL + CELL / 2;
-              const cy = Math.floor(ti / cols) * CELL + CELL / 2;
+              const { cx, cy } = centre(ti);
               return (
                 <g key={`table${ti}`}>
                   <circle cx={cx} cy={cy} r={TABLE_R} fill="url(#tabletop)" stroke="rgba(224,180,90,0.45)" strokeWidth={1} />
                   <circle cx={cx} cy={cy} r={TABLE_R - 6} fill="none" stroke="rgba(224,180,90,0.12)" strokeWidth={0.8} />
-                  <circle cx={cx} cy={cy - 14} r={2.2} fill="#f6d58a" filter="url(#glow-brass)" />
+                  <circle cx={cx} cy={cy - 15} r={2.2} fill="#f6d58a" filter="url(#glow-brass)" />
                   <text
                     x={cx}
                     y={cy + 10}
                     textAnchor="middle"
-                    fontSize={18}
+                    fontSize={17}
                     fill={COLORS.cream}
                     fontFamily="var(--font-serif), 'Cormorant Garamond', Georgia, serif"
                     fontStyle="italic"
@@ -460,75 +504,29 @@ export default function LiveView({ id }) {
               );
             })}
             {chairs.map(renderChair)}
-
-            {/* Waitlist bench */}
-            <g>
-              <rect
-                x={10}
-                y={benchTop}
-                width={width - 20}
-                height={height - benchTop - 10}
-                rx={14}
-                fill="#0a0806"
-                stroke="rgba(243,233,216,0.07)"
-                strokeDasharray="3 5"
-              />
-              <text
-                x={26}
-                y={benchTop + 28}
-                fontSize={9}
-                letterSpacing="2.4"
-                fill="#9a8e7b"
-                fontFamily="var(--font-sans), Inter, Arial, sans-serif"
-                fontWeight={500}
-              >
-                WAITLIST BENCH
-              </text>
-              {layout.bench.length === 0 && (
-                <text x={26} y={benchTop + 62} fontSize={11} fill="#6b6152" fontFamily="var(--font-sans), Inter, Arial, sans-serif">
-                  No one on the waitlist
-                </text>
-              )}
-              {benchChairs.map(renderChair)}
-            </g>
-
-            {/* Speech bubbles */}
-            {Object.entries(bubbles).map(([guestId, b]) => {
-              const pos = chairPos.get(guestId);
-              if (!pos) return null;
-              const w = Math.min(b.text.length * 5.6 + 20, 250);
-              const h = 26;
-              const bx = Math.max(4, Math.min(pos.x - w / 2, width - w - 4));
-              const by = Math.max(4, pos.y - CHAIR_R - h - 10);
-              return (
-                <g key={`bubble-${guestId}`} className="bubble" pointerEvents="none">
-                  <g filter="url(#bubble-shadow)">
-                    <rect x={bx} y={by} width={w} height={h} rx={13} fill={COLORS.cream} />
-                    <path d={`M ${pos.x - 6} ${by + h - 1} L ${pos.x} ${by + h + 7} L ${pos.x + 6} ${by + h - 1} Z`} fill={COLORS.cream} />
-                  </g>
-                  <text
-                    x={bx + w / 2}
-                    y={by + 17}
-                    textAnchor="middle"
-                    fontSize={10.5}
-                    fill="#1a140d"
-                    fontFamily="var(--font-sans), Inter, Arial, sans-serif"
-                  >
-                    “{b.text}”
-                  </text>
-                </g>
-              );
-            })}
           </svg>
+          {[...newestPerArea.entries()].filter(([k]) => k !== 'bench').map(([, entry]) => renderBubble(entry, width, height))}
+          </div>
+        </div>
 
-          {hoverGuest && (
-            <div
-              className="tooltip"
-              style={{
-                left: Math.max(8, Math.min(hover.x + 14, (hover.maxX || 600) - 268)),
-                top: hover.y + 14,
-              }}
-            >
+        {/* Waitlist bench: set slightly apart, in the shadows */}
+        <div className="venue bench">
+          <div className="bench-label">Waitlist bench</div>
+          {layout.bench.length === 0 ? (
+            <p className="bench-empty">No one on the waitlist</p>
+          ) : (
+            <div className="plan-wrap" style={{ width: benchWidth }}>
+              <svg viewBox={`0 0 ${benchWidth} ${benchHeight}`} width={benchWidth} height={benchHeight} role="img" aria-label="Waitlist bench">
+                {benchChairs.map(renderChair)}
+              </svg>
+              {newestPerArea.has('bench') && renderBubble(newestPerArea.get('bench'), benchWidth, benchHeight)}
+            </div>
+          )}
+        </div>
+        </div>
+
+        {hoverGuest && (
+          <HoverCard x={hover.x} y={hover.y}>
               <div className="tt-name">
                 {hover.isGuest ? hoverGuest.name : hover.memberName}
                 {hover.isGuest && hoverGuest.vip && <span className="pill vip" style={{ marginLeft: 8 }}>VIP</span>}
@@ -568,10 +566,9 @@ export default function LiveView({ id }) {
                   <strong>Notes:</strong> {hoverGuest.notes}
                 </div>
               )}
-              {hoverGuest.latestReply && <div className="tt-quote">“{truncate(hoverGuest.latestReply.text, 140)}”</div>}
-            </div>
-          )}
-        </div>
+              {hoverGuest.latestReply && <div className="tt-quote">“{hoverGuest.latestReply.text}”</div>}
+          </HoverCard>
+        )}
 
         {layout.unplaced.length > 0 && (
           <p className="muted small" style={{ marginTop: 10 }}>
@@ -580,6 +577,7 @@ export default function LiveView({ id }) {
           </p>
         )}
         <p className="muted small" style={{ marginTop: 10 }}>
+          {!event.seatingFinal && 'Seats are held in reply order (VIPs first) and confirmed when RSVPs close. '}
           Updates every 10 seconds. Hover over (or tap) a chair for details.
         </p>
       </div>
@@ -639,5 +637,36 @@ export default function LiveView({ id }) {
         </div>
       </div>
     </div>
+  );
+}
+
+// The hover card follows the mouse and always stays fully inside the window.
+function HoverCard({ x, y, children }) {
+  const ref = useRef(null);
+  const [pos, setPos] = useState(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let left = x + 14;
+    if (left + w > vw - 8) left = x - 14 - w;
+    let top = y + 14;
+    if (top + h > vh - 8) top = y - 14 - h;
+    setPos({ left: Math.max(8, Math.min(left, vw - w - 8)), top: Math.max(8, Math.min(top, vh - h - 8)) });
+  }, [x, y, children]);
+
+  return createPortal(
+    <div
+      ref={ref}
+      className="tooltip"
+      style={{ position: 'fixed', left: pos?.left ?? x + 14, top: pos?.top ?? y + 14, visibility: pos ? 'visible' : 'hidden' }}
+    >
+      {children}
+    </div>,
+    document.body
   );
 }

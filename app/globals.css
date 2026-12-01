@@ -398,6 +398,74 @@ table.list tbody tr:hover { background: rgba(243, 233, 216, 0.03); }
 .tt-flag, .tt-flag strong { color: var(--danger); }
 .tt-quote { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-style: italic; color: var(--cream-dim); }
 
+/* Seating view sizing: fixed, compact tables (same look for 6 seats or 120) */
+body:has(.page.live) .site-header { padding-top: 14px; padding-bottom: 6px; }
+.page.live { padding-top: 10px; }
+.page.live .eyebrow { margin-bottom: 4px; }
+.page.live h1 { font-size: clamp(2rem, 3.2vw, 2.6rem); }
+.page.live .countdown .time { font-size: clamp(1.8rem, 3vw, 2.2rem); }
+.page.live .facts { margin: 12px 0; }
+.page.live .fact { padding: 8px 16px; }
+.page.live .fact .value { font-size: 1.2rem; }
+.page.live .venue-card { margin: 12px 0; padding: 14px 18px; }
+.page.live .legend { margin-bottom: 10px; }
+
+.venue-layout { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+.venue-layout > .venue { flex: 0 1 auto; max-width: 100%; }
+.plan-wrap { position: relative; max-width: 100%; }
+.plan-wrap svg { width: 100%; height: auto; }
+
+.venue.bench {
+  min-width: 210px;
+  padding: 12px 10px 10px;
+  background: #0a0806;
+  border: 1px dashed rgba(243, 233, 216, 0.08);
+  box-shadow: inset 0 0 50px rgba(0, 0, 0, 0.7);
+}
+.bench-label {
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.24em;
+  color: var(--muted);
+  padding: 0 6px 8px;
+}
+.bench-empty { margin: 0; padding: 4px 6px 8px; font-size: 0.8rem; color: var(--faint); }
+
+/* Reply bubbles: small, two lines at most, pointing at the chair */
+.reply-bubble {
+  position: absolute;
+  z-index: 3;
+  max-width: 200px;
+  padding: 6px 11px;
+  background: var(--cream);
+  color: #1a140d;
+  border-radius: 12px;
+  font-size: 11px;
+  line-height: 1.35;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  animation: bubble-in 0.7s ease both;
+}
+.reply-bubble-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.reply-bubble-tail {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  background: var(--cream);
+  transform: rotate(45deg);
+}
+.reply-bubble.below .reply-bubble-tail { top: -4px; }
+.reply-bubble.above .reply-bubble-tail { bottom: -4px; }
+
+.tooltip { max-height: calc(100vh - 16px); overflow: hidden; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
