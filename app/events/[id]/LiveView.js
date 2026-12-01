@@ -147,6 +147,7 @@ export default function LiveView({ id }) {
   const [now, setNow] = useState(() => Date.now());
   const [bubbles, setBubbles] = useState({}); // guestId → { text, until }
   const [hover, setHover] = useState(null); // { guestId, memberName, isGuest, x, y } (x, y = mouse position on screen)
+  const [showList, setShowList] = useState(false);
   const seenReplies = useRef(null);
 
   const load = useCallback(async () => {
@@ -570,11 +571,51 @@ export default function LiveView({ id }) {
           </HoverCard>
         )}
 
-        {layout.unplaced.length > 0 && (
-          <p className="muted small" style={{ marginTop: 10 }}>
-            Also on the list, without a spare chair to show them at:{' '}
-            {layout.unplaced.map((g) => `${g.name} (${STATUS_TEXT[g.ds].toLowerCase()})`).join(', ')}.
-          </p>
+        <div className="plan-summary">
+          <span>{counts.waiting} waiting to hear</span>
+          <span className="dot">·</span>
+          <span>{counts.declined} not attending</span>
+          {counts.waitlisted > 0 && (
+            <>
+              <span className="dot">·</span>
+              <span>{counts.waitlisted} on the waitlist</span>
+            </>
+          )}
+          <span className="dot">·</span>
+          <button type="button" className="link-button" aria-expanded={showList} onClick={() => setShowList((v) => !v)}>
+            {showList ? 'Hide full guest list' : 'Show full guest list'}
+          </button>
+        </div>
+        {showList && (
+          <div className="table-wrap compact-list fade-in">
+            <table className="list compact">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Status</th>
+                  <th>Seats</th>
+                  <th>Dietary</th>
+                </tr>
+              </thead>
+              <tbody>
+                {layout.all.map((g) => (
+                  <tr key={g.id}>
+                    <td>
+                      <strong>{g.name}</strong>
+                      {g.vip && <span className="pill vip" style={{ marginLeft: 6 }}>VIP</span>}
+                    </td>
+                    <td>
+                      <span className={`pill ${{ seated: 'attending', waiting: 'waiting', declined: 'declined', waitlisted: 'waitlisted' }[g.ds]}`}>
+                        {STATUS_TEXT[g.ds]}
+                      </span>
+                    </td>
+                    <td>{g.ds === 'seated' ? g.party.length : '—'}</td>
+                    <td>{g.ds === 'seated' || g.ds === 'waitlisted' ? partyDiet(g.party) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         <p className="muted small" style={{ marginTop: 10 }}>
           {!event.seatingFinal && 'Seats are held in reply order (VIPs first) and confirmed when RSVPs close. '}

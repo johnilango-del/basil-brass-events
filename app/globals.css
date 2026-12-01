@@ -431,6 +431,34 @@ body:has(.page.live) .site-header { padding-top: 14px; padding-bottom: 6px; }
 }
 .bench-empty { margin: 0; padding: 4px 6px 8px; font-size: 0.8rem; color: var(--faint); }
 
+/* Quiet summary line under the plan, with an expandable compact list */
+.plan-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 12px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.plan-summary .dot { color: var(--faint); }
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--brass-glow);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgba(224, 180, 90, 0.4);
+  text-underline-offset: 3px;
+}
+.link-button:hover { text-decoration-color: var(--brass-glow); }
+.compact-list { margin-top: 10px; max-height: 360px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; }
+table.list.compact { font-size: 0.85rem; }
+table.list.compact th { position: sticky; top: 0; background: var(--night-2); padding: 9px 12px; }
+table.list.compact td { padding: 7px 12px; }
+
 /* Reply bubbles: small, two lines at most, pointing at the chair */
 .reply-bubble {
   position: absolute;

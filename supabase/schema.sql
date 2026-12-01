@@ -9,7 +9,7 @@ create extension if not exists pgcrypto;
 -- ─────────────────────────────────────────────────────────────
 create table if not exists public.events (
   id                    uuid primary key default gen_random_uuid(),
-  event_code            text not null unique,          -- e.g. EV-01 (from the "Event" sheet)
+  event_code            text not null,                 -- e.g. EV-01 (from the "Event" sheet); the same code may be uploaded more than once
   event_name            text not null,
   venue_capacity        integer not null check (venue_capacity > 0),
   host_email            text not null,
@@ -77,6 +77,11 @@ create table if not exists public.guests (
 );
 
 create index if not exists guests_event_idx on public.guests(event_id);
+
+-- Each upload is its own run (with its own id), so the same event_id can be uploaded again.
+-- (Removes the old one-run-per-event-ID rule from databases created with an earlier version of this file.)
+alter table public.events drop constraint if exists events_event_code_key;
+create index if not exists events_code_idx on public.events(event_code);
 
 -- ─────────────────────────────────────────────────────────────
 -- MESSAGES: every email sent and every reply received

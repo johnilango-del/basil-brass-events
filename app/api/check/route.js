@@ -16,7 +16,9 @@ export async function POST(request) {
     const result = await checkFile(upload.buffer);
 
     let hostEmailed = false;
-    if (!result.ok && result.event?.host_email) {
+    // Problems with individual guests are emailed to the host; an unreadable file (wrong type, damaged,
+    // missing sheets or columns) is only shown on screen and nothing is sent.
+    if (!result.ok && !result.structural && result.event?.host_email) {
       const content = fileProblemsEmail(result.event.event_code, result.event.event_name, result.problems);
       const sent = await sendEmail({
         kind: 'file_check',

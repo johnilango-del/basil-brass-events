@@ -41,8 +41,15 @@ export async function POST(request) {
 
     if (error) {
       if (error.code === '23505') {
+        // The database still has the old "one run per event ID" rule (supabase/schema.sql hasn't been re-run).
+        console.error('events.event_code is still unique; re-run supabase/schema.sql to allow repeat uploads.');
         return json(
-          { ok: false, problems: [`An event with the ID ${e.event_code} has already been started. Please give this event its own new ID.`] },
+          {
+            ok: false,
+            problems: [
+              `${e.event_code} has been started before, and the system needs a one-time update before it can run it again. Please re-run the setup file supabase/schema.sql in Supabase (see the README). Nothing has been sent to anyone.`,
+            ],
+          },
           409
         );
       }
